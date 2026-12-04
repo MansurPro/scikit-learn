@@ -716,6 +716,24 @@ def _single_linkage(*args, **kwargs):
     return linkage_tree(*args, **kwargs)
 
 
+def _ward_tree_precomputed(X, *, connectivity=None, n_clusters=None, return_distance):
+    """Unstructured Ward clustering from a precomputed euclidean distance matrix."""
+    from scipy.cluster import hierarchy  # imports PIL
+
+    n_samples = X.shape[0]
+    if X.shape[0] != X.shape[1]:
+        raise ValueError(
+            f"Distance matrix should be square, got matrix of shape {X.shape}"
+        )
+    i, j = np.triu_indices(n_samples, k=1)
+    # scipy's ward assumes the condensed distances are euclidean.
+    out = hierarchy.ward(np.require(X[i, j], requirements="W"))
+    children_ = out[:, :2].astype(np.intp)
+    if return_distance:
+        return children_, 1, n_samples, None, out[:, 2]
+    return children_, 1, n_samples, None
+
+
 _TREE_BUILDERS = dict(
     ward=ward_tree,
     complete=_complete_linkage,
@@ -794,8 +812,10 @@ class AgglomerativeClustering(ClusterMixin, BaseEstimator):
     metric : str or callable, default="euclidean"
         Metric used to compute the linkage. Can be "euclidean", "l1", "l2",
         "manhattan", "cosine", or "precomputed". If linkage is "ward", only
-        "euclidean" and "l2" are accepted. If "precomputed", a distance matrix is needed
-        as input for the fit method. If connectivity is None, linkage is
+        "euclidean", "l2" and "precomputed" are accepted. If "precomputed", a
+        distance matrix is needed as input for the fit method. If linkage is
+        "ward" and metric is "precomputed", the distances must be euclidean and
+        `connectivity` must be None. If connectivity is None, linkage is
         "single" and metric is not "precomputed" any valid pairwise distance
         metric can be assigned.
 
@@ -803,6 +823,10 @@ class AgglomerativeClustering(ClusterMixin, BaseEstimator):
         :ref:`sphx_glr_auto_examples_cluster_plot_agglomerative_clustering_metrics.py`.
 
         .. versionadded:: 1.2
+
+        .. versionchanged:: 1.10
+           `metric="precomputed"` is now supported with `linkage="ward"` when
+           `connectivity` is None.
 
     memory : str or object with the joblib.Memory interface, default=None
         Used to cache the output of the computation of the tree.
@@ -1007,13 +1031,27 @@ class AgglomerativeClustering(ClusterMixin, BaseEstimator):
                 "compute_full_tree must be True if distance_threshold is set."
             )
 
-        if self.linkage == "ward" and self.metric not in ("euclidean", "l2"):
+        ward_precomputed = self.linkage == "ward" and self.metric == "precomputed"
+        if ward_precomputed and self.connectivity is not None:
+            raise ValueError(
+                "linkage='ward' with metric='precomputed' is not supported when "
+                "connectivity is set."
+            )
+        if (
+            self.linkage == "ward"
+            and not ward_precomputed
+            and self.metric not in ("euclidean", "l2")
+        ):
             raise ValueError(
                 f"{self.metric} was provided as metric. Ward can only "
-                "work with euclidean distances (i.e. 'euclidean' and 'l2')."
+                "work with euclidean distances (i.e. 'euclidean', 'l2' and "
+                "'precomputed')."
             )
 
-        tree_builder = _TREE_BUILDERS[self.linkage]
+        if ward_precomputed:
+            tree_builder = _ward_tree_precomputed
+        else:
+            tree_builder = _TREE_BUILDERS[self.linkage]
 
         connectivity = self.connectivity
         if self.connectivity is not None:

@@ -43,6 +43,7 @@ from sklearn.metrics.tests.test_dist_metrics import METRICS_DEFAULT_PARAMS
 from sklearn.neighbors import kneighbors_graph
 from sklearn.utils._fast_dict import IntFloatDict
 from sklearn.utils._testing import (
+    assert_allclose,
     assert_almost_equal,
     assert_array_almost_equal,
     assert_array_equal,
@@ -948,3 +949,38 @@ def test_agglomeration_ward_euclidean(Clustering, metric):
         linkage="ward",
     )
     clustering.fit(X)
+
+
+def test_ward_precomputed_matches_euclidean(global_random_seed):
+    """`linkage="ward"` accepts precomputed euclidean distances without
+    connectivity and gives the same tree as on the feature matrix."""
+    rng = np.random.RandomState(global_random_seed)
+    X = rng.randn(30, 4)
+    kwargs = dict(n_clusters=None, distance_threshold=0, compute_distances=True)
+    expected = AgglomerativeClustering(linkage="ward", **kwargs).fit(X)
+    result = AgglomerativeClustering(
+        linkage="ward", metric="precomputed", **kwargs
+    ).fit(pairwise_distances(X))
+    assert_array_equal(result.children_, expected.children_)
+    assert_allclose(result.distances_, expected.distances_)
+
+    labels = AgglomerativeClustering(
+        n_clusters=3, linkage="ward", metric="precomputed"
+    ).fit_predict(pairwise_distances(X))
+    expected_labels = AgglomerativeClustering(n_clusters=3, linkage="ward").fit_predict(
+        X
+    )
+    assert_array_equal(labels, expected_labels)
+
+
+def test_ward_precomputed_errors():
+    X = np.random.RandomState(0).rand(5, 3)
+    msg = "not supported when connectivity is set"
+    with pytest.raises(ValueError, match=msg):
+        AgglomerativeClustering(
+            linkage="ward", metric="precomputed", connectivity=np.ones((5, 5))
+        ).fit(pairwise_distances(X))
+    with pytest.raises(ValueError, match="Distance matrix should be square"):
+        AgglomerativeClustering(linkage="ward", metric="precomputed").fit(X)
+    with pytest.raises(ValueError, match="Ward can only work with euclidean"):
+        AgglomerativeClustering(linkage="ward", metric="manhattan").fit(X)
